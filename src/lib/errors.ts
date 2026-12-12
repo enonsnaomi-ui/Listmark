@@ -81,6 +81,18 @@ export function toAppError(error: unknown, fallbackMessage = 'Something went wro
   }
 
   if (
+    lower.includes('permission denied for table') ||
+    lower.includes('permission denied for schema') ||
+    lower.includes('permission denied for function')
+  ) {
+    return new AppError(
+      'Database role permissions are incomplete. Re-run the latest supabase/schema.sql in your Supabase SQL Editor, then tap Retry.',
+      'setup',
+      true
+    );
+  }
+
+  if (
     code === '42501' ||
     raw.status === 403 ||
     lower.includes('row-level security') ||

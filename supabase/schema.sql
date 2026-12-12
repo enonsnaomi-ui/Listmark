@@ -465,5 +465,35 @@ begin
 end;
 $$;
 
+-- ---------------------------------------------------------------------------
+-- 6. Explicit Role Grants (Required for PostgREST / authenticated role)
+-- ---------------------------------------------------------------------------
+
+grant usage on schema public to anon, authenticated;
+
+revoke all on table public.profiles from anon;
+revoke all on table public.personal_tasks from anon;
+revoke all on table public.shared_lists from anon;
+revoke all on table public.list_members from anon;
+revoke all on table public.shared_tasks from anon;
+
+grant select, insert, update on table public.profiles to authenticated;
+grant select, insert, update, delete on table public.personal_tasks to authenticated;
+grant select, insert, update, delete on table public.shared_lists to authenticated;
+grant select, delete on table public.list_members to authenticated;
+grant select, insert, update, delete on table public.shared_tasks to authenticated;
+
+revoke all on function public.is_list_member(uuid) from public, anon;
+revoke all on function public.is_list_owner(uuid) from public, anon;
+revoke all on function public.create_shared_list(text, text) from public, anon;
+revoke all on function public.join_shared_list(uuid, text) from public, anon;
+revoke all on function public.rotate_shared_list_invite_code(uuid) from public, anon;
+
+grant execute on function public.is_list_member(uuid) to authenticated;
+grant execute on function public.is_list_owner(uuid) to authenticated;
+grant execute on function public.create_shared_list(text, text) to authenticated;
+grant execute on function public.join_shared_list(uuid, text) to authenticated;
+grant execute on function public.rotate_shared_list_invite_code(uuid) to authenticated;
+
 -- Refresh PostgREST schema cache immediately
 notify pgrst, 'reload schema';

@@ -61,7 +61,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (error) {
           setAuthError(toAppError(error, 'Unable to verify your sign-in session.').message);
         }
-        const mapped = mapSupabaseUser(data.session?.user ?? null);
+        const mapped = data.session?.access_token ? mapSupabaseUser(data.session.user) : null;
         setUser(mapped);
         setAuthReady(true);
         if (mapped) {
@@ -80,7 +80,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!active) return;
-      const mapped = mapSupabaseUser(session?.user ?? null);
+      const mapped = session?.access_token ? mapSupabaseUser(session.user) : null;
       setUser(mapped);
       setAuthReady(true);
       if (mapped) {
