@@ -1,3 +1,4 @@
+import { AppError, toAppError } from '../lib/errors';
 import { requireSupabase } from '../lib/supabase';
 import {
   isValidInviteCode,
@@ -128,15 +129,6 @@ export function mapSharedTaskRow(row: SharedTaskRow): SharedTask {
   };
 }
 
-function formatSupabaseError(error: { message: string; code?: string }): Error {
-  if (error.code === '42P01' || error.message.includes('does not exist')) {
-    return new Error(
-      'Database tables are not set up yet. Run supabase/schema.sql in your Supabase SQL Editor.'
-    );
-  }
-  return new Error(error.message || 'Database request failed.');
-}
-
 export async function syncPrivateProfile(user: AppUser): Promise<void> {
   const supabase = requireSupabase();
   if (!user.id || !user.email) return;
@@ -156,7 +148,7 @@ export async function syncPrivateProfile(user: AppUser): Promise<void> {
   );
 
   if (error) {
-    throw formatSupabaseError(error);
+    throw toAppError(error, 'Unable to sync your profile.');
   }
 }
 
@@ -169,14 +161,14 @@ export async function fetchPersonalTasks(userId: string): Promise<PersonalTask[]
     .order('created_at', { ascending: false })
     .limit(200);
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to load your personal tasks.');
   return ((data ?? []) as PersonalTaskRow[]).map(mapPersonalTaskRow);
 }
 
 export async function addPersonalTask(userId: string, input: TaskInput): Promise<PersonalTask> {
   const supabase = requireSupabase();
   const title = sanitizeTaskTitle(input.title);
-  if (!title) throw new Error('Task title is required.');
+  if (!title) throw new AppError('Please enter a task title.', 'validation', false);
 
   const { data, error } = await supabase
     .from('personal_tasks')
@@ -191,7 +183,7 @@ export async function addPersonalTask(userId: string, input: TaskInput): Promise
     .select('*')
     .single();
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to save this task. Please try again.');
   return mapPersonalTaskRow(data as PersonalTaskRow);
 }
 
@@ -209,7 +201,7 @@ export async function togglePersonalTask(
     .select('*')
     .single();
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to update task status.');
   return mapPersonalTaskRow(data as PersonalTaskRow);
 }
 
@@ -220,7 +212,7 @@ export async function updatePersonalTask(
 ): Promise<PersonalTask> {
   const supabase = requireSupabase();
   const title = sanitizeTaskTitle(input.title);
-  if (!title) throw new Error('Task title is required.');
+  if (!title) throw new AppError('Please enter a task title.', 'validation', false);
 
   const { data, error } = await supabase
     .from('personal_tasks')
@@ -235,7 +227,7 @@ export async function updatePersonalTask(
     .select('*')
     .single();
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to save task changes.');
   return mapPersonalTaskRow(data as PersonalTaskRow);
 }
 
@@ -247,7 +239,7 @@ export async function deletePersonalTask(userId: string, taskId: string): Promis
     .eq('id', taskId)
     .eq('owner_id', userId);
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to delete task.');
 }
 
 export async function clearCompletedPersonalTasks(
@@ -262,7 +254,7 @@ export async function clearCompletedPersonalTasks(
     .in('id', taskIds)
     .eq('owner_id', userId);
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to clear completed tasks.');
 }
 
 export async function fetchUserMemberships(userId: string): Promise<UserMembership[]> {
@@ -273,7 +265,7 @@ export async function fetchUserMemberships(userId: string): Promise<UserMembersh
     .eq('user_id', userId)
     .limit(50);
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to load your collaborative lists.');
 
   const memberships: UserMembership[] = [];
   for (const row of data ?? []) {
@@ -305,7 +297,7 @@ export async function createSharedList(input: {
 }): Promise<SharedList> {
   const supabase = requireSupabase();
   const title = sanitizeListTitle(input.title);
-  if (!title) throw new Error('List title is required.');
+  if (!title) throw new AppError('Please enter a list title.', 'validation', false);
   const description = sanitizeListDescription(input.description);
 
   const { data, error } = await supabase.rpc('create_shared_list', {
@@ -313,9 +305,9 @@ export async function createSharedList(input: {
     p_description: description,
   });
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to create shared list.');
   const row = Array.isArray(data) ? data[0] : data;
-  if (!row) throw new Error('Failed to create shared list.');
+  if (!row) throw new AppError('Unable to create shared list.', 'unknown', true);
   return mapSharedListRow(row as SharedListRow);
 }
 
@@ -325,10 +317,10 @@ export async function joinSharedList(rawListId: string, rawInviteCode: string): 
   const inviteCode = rawInviteCode.trim().toUpperCase();
 
   if (!isValidUuid(listId)) {
-    throw new Error('Invalid List ID format.');
+    throw new AppError('That List ID does not look valid. Check the invite link and try again.', 'validation', false);
   }
   if (!isValidInviteCode(inviteCode)) {
-    throw new Error('Invite code must be 6–24 alphanumeric characters.');
+    throw new AppError('Invite code must be 6–24 letters or numbers.', 'validation', false);
   }
 
   const { data, error } = await supabase.rpc('join_shared_list', {
@@ -338,9 +330,13 @@ export async function joinSharedList(rawListId: string, rawInviteCode: string): 
 
   if (error) {
     if (error.message.includes('Invalid list ID or invite code')) {
-      throw new Error('Could not join list. Check that the List ID and invite code are valid.');
+      throw new AppError(
+        'Could not join this list. Double-check the List ID and invite code.',
+        'validation',
+        false
+      );
     }
-    throw formatSupabaseError(error);
+    throw toAppError(error, 'Unable to join shared list.');
   }
 
   return String(data || listId);
@@ -355,13 +351,23 @@ export async function fetchSharedListBundle(listId: string): Promise<{
 
   const [listRes, membersRes, tasksRes] = await Promise.all([
     supabase.from('shared_lists').select('*').eq('id', listId).maybeSingle(),
-    supabase.from('list_members').select('*').eq('list_id', listId).order('joined_at', { ascending: true }).limit(50),
-    supabase.from('shared_tasks').select('*').eq('list_id', listId).order('created_at', { ascending: false }).limit(200),
+    supabase
+      .from('list_members')
+      .select('*')
+      .eq('list_id', listId)
+      .order('joined_at', { ascending: true })
+      .limit(50),
+    supabase
+      .from('shared_tasks')
+      .select('*')
+      .eq('list_id', listId)
+      .order('created_at', { ascending: false })
+      .limit(200),
   ]);
 
-  if (listRes.error) throw formatSupabaseError(listRes.error);
-  if (membersRes.error) throw formatSupabaseError(membersRes.error);
-  if (tasksRes.error) throw formatSupabaseError(tasksRes.error);
+  if (listRes.error) throw toAppError(listRes.error, 'Unable to load shared list details.');
+  if (membersRes.error) throw toAppError(membersRes.error, 'Unable to load list members.');
+  if (tasksRes.error) throw toAppError(tasksRes.error, 'Unable to load shared tasks.');
 
   return {
     list: listRes.data ? mapSharedListRow(listRes.data as SharedListRow) : null,
@@ -376,7 +382,7 @@ export async function updateSharedListDetails(
 ): Promise<SharedList> {
   const supabase = requireSupabase();
   const title = sanitizeListTitle(input.title);
-  if (!title) throw new Error('List title is required.');
+  if (!title) throw new AppError('Please enter a list title.', 'validation', false);
   const description = sanitizeListDescription(input.description);
 
   const { data, error } = await supabase
@@ -386,7 +392,7 @@ export async function updateSharedListDetails(
     .select('*')
     .single();
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to save list settings.');
   return mapSharedListRow(data as SharedListRow);
 }
 
@@ -396,7 +402,7 @@ export async function rotateSharedListInviteCode(listId: string): Promise<string
     p_list_id: listId,
   });
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to rotate invite code.');
   return String(data);
 }
 
@@ -408,7 +414,7 @@ export async function removeSharedListMember(listId: string, memberUserId: strin
     .eq('list_id', listId)
     .eq('user_id', memberUserId);
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to remove collaborator.');
 }
 
 export async function leaveSharedList(userId: string, listId: string): Promise<void> {
@@ -419,13 +425,13 @@ export async function leaveSharedList(userId: string, listId: string): Promise<v
     .eq('list_id', listId)
     .eq('user_id', userId);
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to leave this shared list.');
 }
 
 export async function deleteSharedList(listId: string): Promise<void> {
   const supabase = requireSupabase();
   const { error } = await supabase.from('shared_lists').delete().eq('id', listId);
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to delete shared list.');
 }
 
 export async function addSharedTask(
@@ -435,7 +441,7 @@ export async function addSharedTask(
 ): Promise<SharedTask> {
   const supabase = requireSupabase();
   const title = sanitizeTaskTitle(input.title);
-  if (!title) throw new Error('Task title is required.');
+  if (!title) throw new AppError('Please enter a task title.', 'validation', false);
   const displayName = sanitizeDisplayName(user.displayName, user.email);
 
   const { data, error } = await supabase
@@ -455,7 +461,7 @@ export async function addSharedTask(
     .select('*')
     .single();
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to add task to shared list.');
   return mapSharedTaskRow(data as SharedTaskRow);
 }
 
@@ -480,7 +486,7 @@ export async function toggleSharedTask(
     .select('*')
     .single();
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to update task status.');
   return mapSharedTaskRow(data as SharedTaskRow);
 }
 
@@ -492,7 +498,7 @@ export async function updateSharedTask(
 ): Promise<SharedTask> {
   const supabase = requireSupabase();
   const title = sanitizeTaskTitle(input.title);
-  if (!title) throw new Error('Task title is required.');
+  if (!title) throw new AppError('Please enter a task title.', 'validation', false);
   const displayName = sanitizeDisplayName(user.displayName, user.email);
 
   const { data, error } = await supabase
@@ -510,7 +516,7 @@ export async function updateSharedTask(
     .select('*')
     .single();
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to save task changes.');
   return mapSharedTaskRow(data as SharedTaskRow);
 }
 
@@ -522,7 +528,7 @@ export async function deleteSharedTask(listId: string, taskId: string): Promise<
     .eq('id', taskId)
     .eq('list_id', listId);
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to delete task.');
 }
 
 export async function clearCompletedSharedTasks(
@@ -537,5 +543,5 @@ export async function clearCompletedSharedTasks(
     .in('id', taskIds)
     .eq('list_id', listId);
 
-  if (error) throw formatSupabaseError(error);
+  if (error) throw toAppError(error, 'Unable to clear completed tasks.');
 }

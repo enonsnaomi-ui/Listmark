@@ -99,7 +99,7 @@ export function SignInLanding({ pendingInvite }: SignInLandingProps) {
         <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch gap-12">
           <div className="lg:col-span-5 flex flex-col justify-center">
             <p className="text-xs font-medium text-blue-700 mb-3">
-              Supabase Postgres, Row-Level Security &amp; Google Auth
+              Private &amp; Collaborative Task Workspace
             </p>
             <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-slate-900 leading-[1.12] [text-wrap:balance] mb-5">
               Personal tasks, strictly isolated. Shared lists, synced live.
@@ -158,7 +158,7 @@ export function SignInLanding({ pendingInvite }: SignInLandingProps) {
                   Per-User Task Vault
                 </div>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  Personal tasks are isolated to your Supabase Auth user ID via Postgres RLS.
+                  Personal tasks remain strictly isolated to your signed-in Google account.
                 </p>
               </div>
               <div id="collaboration">
@@ -256,8 +256,8 @@ export function SignInLanding({ pendingInvite }: SignInLandingProps) {
               <div id="security" className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
                 <span>
                   {previewScope === 'personal'
-                    ? 'Private table: personal_tasks (RLS: owner_id = auth.uid())'
-                    : 'Shared table: shared_tasks (RLS: is_list_member(list_id))'}
+                    ? 'Private workspace · Visible only to you'
+                    : 'Shared list · Synced live across members'}
                 </span>
                 <span className="font-mono tabular-nums">
                   {Object.values(previewCompleted).filter(Boolean).length} / {PREVIEW_TASKS.length} completed

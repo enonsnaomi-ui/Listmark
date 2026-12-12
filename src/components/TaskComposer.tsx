@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { FileText, Plus } from 'lucide-react';
+import { toAppError } from '../lib/errors';
 import { VALIDATION_LIMITS, type TaskPriority } from '../lib/validation';
 import type { TaskInput } from '../services/todoService';
+import { DateInputButton } from './DateInputButton';
 
 interface TaskComposerProps {
   placeholder: string;
@@ -37,7 +39,7 @@ export function TaskComposer({ placeholder, onAddTask }: TaskComposerProps) {
       setDueDate('');
       setShowNotes(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to add task.');
+      setError(toAppError(err, 'Unable to add this task. Please try again.').message);
     } finally {
       setSubmitting(false);
     }
@@ -103,13 +105,7 @@ export function TaskComposer({ placeholder, onAddTask }: TaskComposerProps) {
             <option value="high">High priority</option>
           </select>
 
-          <input
-            aria-label="Due date"
-            type="date"
-            value={dueDate}
-            onChange={(e) => setDueDate(e.target.value)}
-            className="px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-700 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:border-blue-600"
-          />
+          <DateInputButton value={dueDate} onChange={setDueDate} />
 
           <button
             type="button"

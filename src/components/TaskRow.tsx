@@ -12,6 +12,7 @@ import type { TaskPriority } from '../lib/validation';
 import { VALIDATION_LIMITS } from '../lib/validation';
 import type { UnifiedTask } from '../types/todo';
 import type { TaskInput } from '../services/todoService';
+import { DateInputButton } from './DateInputButton';
 
 interface TaskRowProps {
   task: UnifiedTask;
@@ -117,7 +118,7 @@ export function TaskRow({ task, onToggle, onUpdate, onDelete }: TaskRowProps) {
           />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <select
               aria-label="Priority"
               value={priority}
@@ -128,13 +129,7 @@ export function TaskRow({ task, onToggle, onUpdate, onDelete }: TaskRowProps) {
               <option value="medium">Medium priority</option>
               <option value="high">High priority</option>
             </select>
-            <input
-              aria-label="Due date"
-              type="date"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-              className="px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-700 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
-            />
+            <DateInputButton value={dueDate} onChange={setDueDate} />
           </div>
           <div className="flex items-center gap-2">
             <button

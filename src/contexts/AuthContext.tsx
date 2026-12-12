@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
+import { toAppError } from '../lib/errors';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { sanitizeDisplayName, sanitizePhotoUrl } from '../lib/validation';
 import { syncPrivateProfile } from '../services/todoService';
@@ -58,7 +59,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .then(({ data, error }) => {
         if (!active) return;
         if (error) {
-          setAuthError(error.message);
+          setAuthError(toAppError(error, 'Unable to verify your sign-in session.').message);
         }
         const mapped = mapSupabaseUser(data.session?.user ?? null);
         setUser(mapped);
@@ -71,7 +72,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       })
       .catch((err) => {
         if (!active) return;
-        setAuthError(err instanceof Error ? err.message : 'Unable to verify session.');
+        setAuthError(toAppError(err, 'Unable to verify your sign-in session.').message);
         setAuthReady(true);
       });
 
@@ -97,9 +98,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signInWithGoogle = useCallback(async () => {
     if (!supabase) {
-      setAuthError(
-        'Supabase environment variables are missing. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.'
-      );
+      setAuthError('Sign-in service is not configured yet.');
       return;
     }
 
@@ -117,13 +116,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         },
       });
       if (error) {
-        setAuthError(error.message);
+        setAuthError(toAppError(error, 'Unable to sign in with Google right now.').message);
         setSigningIn(false);
       }
     } catch (error) {
-      setAuthError(
-        error instanceof Error ? error.message : 'Unable to sign in with Google right now.'
-      );
+      setAuthError(toAppError(error, 'Unable to sign in with Google right now.').message);
       setSigningIn(false);
     }
   }, []);
@@ -135,7 +132,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
     } catch (error) {
-      setAuthError(error instanceof Error ? error.message : 'Failed to sign out.');
+      setAuthError(toAppError(error, 'Unable to sign out right now.').message);
     }
   }, []);
 

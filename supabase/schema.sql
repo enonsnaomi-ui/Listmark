@@ -464,3 +464,6 @@ begin
   end if;
 end;
 $$;
+
+-- Refresh PostgREST schema cache immediately
+notify pgrst, 'reload schema';

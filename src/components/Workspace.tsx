@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckSquare,
   ChevronRight,
   Link2,
@@ -7,13 +8,16 @@ import {
   LogOut,
   Menu,
   Plus,
+  RefreshCw,
   Search,
   Share2,
   Trash2,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { AppError, toAppError } from '../lib/errors';
 import { supabase } from '../lib/supabase';
 import {
   addPersonalTask,
@@ -59,7 +63,7 @@ interface WorkspaceProps {
 }
 
 export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
-  const { user, authReady, signOutUser } = useAuth();
+  const { user, authReady, signInWithGoogle, signOutUser } = useAuth();
   const userId = user?.id ?? null;
 
   const [workspace, setWorkspace] = useState<ActiveWorkspace>({ kind: 'personal' });
@@ -68,11 +72,13 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
   const [memberships, setMemberships] = useState<UserMembership[]>([]);
   const [personalTasks, setPersonalTasks] = useState<PersonalTask[]>([]);
   const [personalLoading, setPersonalLoading] = useState(true);
+  const [personalLoadError, setPersonalLoadError] = useState<AppError | null>(null);
 
   const [activeList, setActiveList] = useState<SharedList | null>(null);
   const [sharedMembers, setSharedMembers] = useState<ListMember[]>([]);
   const [sharedTasks, setSharedTasks] = useState<SharedTask[]>([]);
   const [sharedLoading, setSharedLoading] = useState(false);
+  const [sharedLoadError, setSharedLoadError] = useState<AppError | null>(null);
   const [sharedAccessRevoked, setSharedAccessRevoked] = useState(false);
 
   const [filterStatus, setFilterStatus] = useState<TaskFilterStatus>('all');
@@ -83,17 +89,19 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
   const [showJoinModal, setShowJoinModal] = useState(false);
   const [showManageModal, setShowManageModal] = useState(false);
 
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<AppError | null>(null);
   const [clearingCompleted, setClearingCompleted] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
 
   const loadPersonal = useCallback(async () => {
     if (!userId) return;
+    setPersonalLoading(true);
+    setPersonalLoadError(null);
     try {
       const items = await fetchPersonalTasks(userId);
       setPersonalTasks(items);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to load personal tasks.');
+      setPersonalLoadError(toAppError(err, 'Unable to load your personal tasks right now.'));
     } finally {
       setPersonalLoading(false);
     }
@@ -104,8 +112,8 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
     try {
       const items = await fetchUserMemberships(userId);
       setMemberships(items);
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to load shared lists.');
+    } catch {
+      // Non-fatal sidebar load error; surfaced via main error state if active
     }
   }, [userId]);
 
@@ -113,7 +121,6 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
   useEffect(() => {
     if (!authReady || !userId || !supabase) return;
 
-    setPersonalLoading(true);
     void loadPersonal();
     void loadMemberships();
 
@@ -153,6 +160,8 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
   const activeSharedListId = workspace.kind === 'shared' ? workspace.listId : null;
 
   const loadSharedBundle = useCallback(async (listId: string) => {
+    setSharedLoading(true);
+    setSharedLoadError(null);
     try {
       const bundle = await fetchSharedListBundle(listId);
       if (!bundle.list) {
@@ -167,8 +176,12 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
         setSharedAccessRevoked(false);
       }
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to load shared list.');
-      setSharedAccessRevoked(true);
+      const mapped = toAppError(err, 'Unable to load this shared list.');
+      if (mapped.kind === 'permission') {
+        setSharedAccessRevoked(true);
+      } else {
+        setSharedLoadError(mapped);
+      }
     } finally {
       setSharedLoading(false);
     }
@@ -180,11 +193,11 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
       setActiveList(null);
       setSharedMembers([]);
       setSharedTasks([]);
+      setSharedLoadError(null);
       setSharedAccessRevoked(false);
       return;
     }
 
-    setSharedLoading(true);
     setSharedAccessRevoked(false);
     void loadSharedBundle(activeSharedListId);
 
@@ -249,7 +262,7 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
         }
       } catch (err) {
         if (active) {
-          setActionError(err instanceof Error ? err.message : 'Unable to join invited list.');
+          setActionError(toAppError(err, 'Unable to join the invited list.'));
           onConsumeInvite();
         }
       }
@@ -294,8 +307,8 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
     return { total, completed, active };
   }, [currentTasks]);
 
-  const handleSurfaceError = (err: unknown) => {
-    setActionError(err instanceof Error ? err.message : 'Operation failed.');
+  const handleSurfaceError = (err: unknown, fallback: string) => {
+    setActionError(toAppError(err, fallback));
   };
 
   const handleAddTask = async (input: TaskInput) => {
@@ -305,13 +318,16 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
       if (workspace.kind === 'personal') {
         const created = await addPersonalTask(user.id, input);
         setPersonalTasks((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
+        setPersonalLoadError(null);
       } else {
         const created = await addSharedTask(user, workspace.listId, input);
         setSharedTasks((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
+        setSharedLoadError(null);
       }
     } catch (err) {
-      handleSurfaceError(err);
-      throw err;
+      const mapped = toAppError(err, 'Unable to add this task.');
+      setActionError(mapped);
+      throw mapped;
     }
   };
 
@@ -328,7 +344,7 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
         setSharedTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       }
     } catch (err) {
-      handleSurfaceError(err);
+      handleSurfaceError(err, 'Unable to update task status.');
     }
   };
 
@@ -344,7 +360,7 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
         setSharedTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       }
     } catch (err) {
-      handleSurfaceError(err);
+      handleSurfaceError(err, 'Unable to save task changes.');
       throw err;
     }
   };
@@ -361,7 +377,7 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
         setSharedTasks((prev) => prev.filter((t) => t.id !== task.id));
       }
     } catch (err) {
-      handleSurfaceError(err);
+      handleSurfaceError(err, 'Unable to delete task.');
     }
   };
 
@@ -381,7 +397,7 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
         setSharedTasks((prev) => prev.filter((t) => !completedIds.includes(t.id)));
       }
     } catch (err) {
-      handleSurfaceError(err);
+      handleSurfaceError(err, 'Unable to clear completed tasks.');
     } finally {
       setClearingCompleted(false);
     }
@@ -403,9 +419,20 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
     setSidebarOpen(false);
   };
 
+  const handleRetryLoad = () => {
+    setActionError(null);
+    if (workspace.kind === 'personal') {
+      void loadPersonal();
+      void loadMemberships();
+    } else {
+      void loadSharedBundle(workspace.listId);
+    }
+  };
+
   if (!user) return null;
 
   const isLoading = workspace.kind === 'personal' ? personalLoading : sharedLoading;
+  const activeLoadError = workspace.kind === 'personal' ? personalLoadError : sharedLoadError;
   const userInitials = (user.displayName || user.email || 'U').slice(0, 2).toUpperCase();
 
   return (
@@ -638,7 +665,7 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
                     <h1 className="text-2xl font-bold tracking-tight text-slate-900 truncate">
                       {workspace.kind === 'personal'
                         ? 'My Personal Tasks'
-                        : activeList?.title || 'Loading list...'}
+                        : activeList?.title || 'Shared List'}
                     </h1>
                     <p className="mt-1 text-sm text-slate-600">
                       {workspace.kind === 'personal'
@@ -660,15 +687,32 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
                 </div>
 
                 {actionError && (
-                  <div className="p-3.5 bg-red-50 border border-red-200 rounded-lg flex items-center justify-between gap-3">
-                    <p className="text-xs text-red-700">{actionError}</p>
-                    <button
-                      type="button"
-                      onClick={() => setActionError(null)}
-                      className="text-xs font-medium text-red-700 hover:text-red-900 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      Dismiss
-                    </button>
+                  <div
+                    role="alert"
+                    className="p-3.5 bg-red-50 border border-red-200 rounded-lg flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
+                      <p className="text-xs text-red-800 leading-relaxed">{actionError.message}</p>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      {actionError.kind === 'auth' && (
+                        <button
+                          type="button"
+                          onClick={() => void signInWithGoogle()}
+                          className="text-xs font-semibold text-red-900 underline underline-offset-2 cursor-pointer"
+                        >
+                          Sign in again
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActionError(null)}
+                        className="text-xs font-medium text-red-700 hover:text-red-900 whitespace-nowrap cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -755,6 +799,46 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
                           </div>
                         </div>
                       ))}
+                    </div>
+                  ) : activeLoadError ? (
+                    <div className="px-6 py-12 text-center space-y-3">
+                      {activeLoadError.kind === 'offline' ? (
+                        <WifiOff className="w-7 h-7 text-slate-400 mx-auto" />
+                      ) : (
+                        <AlertTriangle className="w-7 h-7 text-amber-600 mx-auto" />
+                      )}
+                      <h2 className="text-sm font-semibold text-slate-900">
+                        {activeLoadError.kind === 'offline'
+                          ? 'Connection unavailable'
+                          : activeLoadError.kind === 'auth'
+                          ? 'Session expired'
+                          : activeLoadError.kind === 'setup'
+                          ? 'Workspace setup needed'
+                          : 'Unable to load tasks'}
+                      </h2>
+                      <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+                        {activeLoadError.message}
+                      </p>
+                      <div className="pt-2 flex items-center justify-center gap-3">
+                        {activeLoadError.kind === 'auth' ? (
+                          <button
+                            type="button"
+                            onClick={() => void signInWithGoogle()}
+                            className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+                          >
+                            Sign in with Google
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleRetryLoad}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            Retry
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ) : filteredTasks.length === 0 ? (
                     <div className="px-6 py-14 text-center space-y-2">
