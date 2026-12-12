@@ -16,20 +16,10 @@ export class ErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    let readableMessage = error.message || 'An unexpected application error occurred.';
-    try {
-      const parsed = JSON.parse(error.message) as {
-        error?: string;
-        operationType?: string;
-        path?: string | null;
-      };
-      if (parsed && typeof parsed.error === 'string') {
-        readableMessage = `${parsed.error}${parsed.path ? ` (${parsed.operationType ?? 'op'} on ${parsed.path})` : ''}`;
-      }
-    } catch {
-      // Plain error message
-    }
-    return { hasError: true, message: readableMessage };
+    return {
+      hasError: true,
+      message: error.message || 'An unexpected application error occurred.',
+    };
   }
 
   render() {

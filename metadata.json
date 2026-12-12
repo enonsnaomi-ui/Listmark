@@ -1,6 +1,6 @@
 {
   "name": "Listmark",
-  "description": "Collaborative to-do list and private personal task workspace backed by Firebase Authentication and Firestore.",
+  "description": "Collaborative to-do list and private personal task workspace backed by Supabase PostgreSQL, Realtime, and Google Auth.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

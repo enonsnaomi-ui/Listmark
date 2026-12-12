@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckSquare,
   ChevronRight,
@@ -13,10 +13,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
-import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
-import { handleFirestoreError, isQuotaExceededError, OperationType } from '../lib/firestoreError';
+import { supabase } from '../lib/supabase';
 import {
   addPersonalTask,
   addSharedTask,
@@ -26,12 +24,13 @@ import {
   deletePersonalTask,
   deleteSharedList,
   deleteSharedTask,
+  fetchPersonalTasks,
+  fetchSharedListBundle,
+  fetchUserMemberships,
   joinSharedList,
   leaveSharedList,
   removeSharedListMember,
-  removeStaleMembership,
   rotateSharedListInviteCode,
-  syncMembershipTitle,
   togglePersonalTask,
   toggleSharedTask,
   updatePersonalTask,
@@ -61,7 +60,7 @@ interface WorkspaceProps {
 
 export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
   const { user, authReady, signOutUser } = useAuth();
-  const uid = user?.uid ?? null;
+  const userId = user?.id ?? null;
 
   const [workspace, setWorkspace] = useState<ActiveWorkspace>({ kind: 'personal' });
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -88,75 +87,96 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
   const [clearingCompleted, setClearingCompleted] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
 
-  // Subscribe to user's personal tasks (strictly isolated by uid)
+  const loadPersonal = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const items = await fetchPersonalTasks(userId);
+      setPersonalTasks(items);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to load personal tasks.');
+    } finally {
+      setPersonalLoading(false);
+    }
+  }, [userId]);
+
+  const loadMemberships = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const items = await fetchUserMemberships(userId);
+      setMemberships(items);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to load shared lists.');
+    }
+  }, [userId]);
+
+  // Initial load & Realtime subscription for personal tasks and memberships
   useEffect(() => {
-    if (!authReady || !uid) return;
+    if (!authReady || !userId || !supabase) return;
+
     setPersonalLoading(true);
-    const path = `users/${uid}/tasks`;
-    const q = query(collection(db, 'users', uid, 'tasks'), where('ownerId', '==', uid), limit(200));
+    void loadPersonal();
+    void loadMemberships();
 
-    const unsubscribe = onSnapshot(
-      q,
-      (snap) => {
-        const items: PersonalTask[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            title: String(data.title ?? ''),
-            notes: String(data.notes ?? ''),
-            completed: Boolean(data.completed),
-            priority: data.priority === 'high' || data.priority === 'low' ? data.priority : 'medium',
-            dueDate: String(data.dueDate ?? ''),
-            ownerId: String(data.ownerId ?? uid),
-            createdAt: data.createdAt ?? null,
-            updatedAt: data.updatedAt ?? null,
-          };
-        });
-        setPersonalTasks(items);
-        setPersonalLoading(false);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
-      }
-    );
+    const channel = supabase
+      .channel(`user-workspace-${userId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'personal_tasks',
+          filter: `owner_id=eq.${userId}`,
+        },
+        () => {
+          void loadPersonal();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'list_members',
+          filter: `user_id=eq.${userId}`,
+        },
+        () => {
+          void loadMemberships();
+        }
+      )
+      .subscribe();
 
-    return unsubscribe;
-  }, [authReady, uid]);
+    return () => {
+      void supabase?.removeChannel(channel);
+    };
+  }, [authReady, userId, loadPersonal, loadMemberships]);
 
-  // Subscribe to user's collaborative list memberships
-  useEffect(() => {
-    if (!authReady || !uid) return;
-    const path = `users/${uid}/memberships`;
-    const q = query(collection(db, 'users', uid, 'memberships'), limit(50));
-
-    const unsubscribe = onSnapshot(
-      q,
-      (snap) => {
-        const items: UserMembership[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            listId: String(data.listId ?? d.id),
-            listTitle: String(data.listTitle ?? 'Shared List'),
-            role: data.role === 'owner' ? 'owner' : 'editor',
-            joinedAt: data.joinedAt ?? null,
-          };
-        });
-        items.sort((a, b) => a.listTitle.localeCompare(b.listTitle));
-        setMemberships(items);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
-      }
-    );
-
-    return unsubscribe;
-  }, [authReady, uid]);
-
-  // Subscribe to selected shared list, members, and tasks
   const activeSharedListId = workspace.kind === 'shared' ? workspace.listId : null;
+
+  const loadSharedBundle = useCallback(async (listId: string) => {
+    try {
+      const bundle = await fetchSharedListBundle(listId);
+      if (!bundle.list) {
+        setActiveList(null);
+        setSharedMembers([]);
+        setSharedTasks([]);
+        setSharedAccessRevoked(true);
+      } else {
+        setActiveList(bundle.list);
+        setSharedMembers(bundle.members);
+        setSharedTasks(bundle.tasks);
+        setSharedAccessRevoked(false);
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to load shared list.');
+      setSharedAccessRevoked(true);
+    } finally {
+      setSharedLoading(false);
+    }
+  }, []);
+
+  // Load & subscribe in real time to active collaborative list
   useEffect(() => {
-    if (!authReady || !uid || !activeSharedListId) {
+    if (!authReady || !userId || !activeSharedListId || !supabase) {
       setActiveList(null);
       setSharedMembers([]);
       setSharedTasks([]);
@@ -166,133 +186,64 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
 
     setSharedLoading(true);
     setSharedAccessRevoked(false);
+    void loadSharedBundle(activeSharedListId);
 
-    const listPath = `lists/${activeSharedListId}`;
-    const membersPath = `lists/${activeSharedListId}/members`;
-    const tasksPath = `lists/${activeSharedListId}/tasks`;
-
-    const unsubList = onSnapshot(
-      doc(db, 'lists', activeSharedListId),
-      (snap) => {
-        if (!snap.exists()) {
-          setActiveList(null);
-          setSharedAccessRevoked(true);
-          setSharedLoading(false);
-          return;
+    const channel = supabase
+      .channel(`shared-list-${activeSharedListId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'shared_tasks',
+          filter: `list_id=eq.${activeSharedListId}`,
+        },
+        () => {
+          void loadSharedBundle(activeSharedListId);
         }
-        const data = snap.data();
-        setActiveList({
-          id: snap.id,
-          title: String(data.title ?? ''),
-          description: String(data.description ?? ''),
-          ownerId: String(data.ownerId ?? ''),
-          inviteCode: String(data.inviteCode ?? ''),
-          createdAt: data.createdAt ?? null,
-          updatedAt: data.updatedAt ?? null,
-        });
-      },
-      (error) => {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
-          setSharedAccessRevoked(true);
-          setSharedLoading(false);
-          return;
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'list_members',
+          filter: `list_id=eq.${activeSharedListId}`,
+        },
+        () => {
+          void loadSharedBundle(activeSharedListId);
+          void loadMemberships();
         }
-        handleFirestoreError(error, OperationType.GET, listPath);
-      }
-    );
-
-    const unsubMembers = onSnapshot(
-      query(collection(db, 'lists', activeSharedListId, 'members'), limit(50)),
-      (snap) => {
-        const items: ListMember[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            uid: String(data.uid ?? d.id),
-            displayName: String(data.displayName ?? 'Collaborator'),
-            role: data.role === 'owner' ? 'owner' : 'editor',
-            inviteCode: String(data.inviteCode ?? ''),
-            joinedAt: data.joinedAt ?? null,
-          };
-        });
-        setSharedMembers(items);
-      },
-      (error) => {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
-          setSharedAccessRevoked(true);
-          return;
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'shared_lists',
+          filter: `id=eq.${activeSharedListId}`,
+        },
+        () => {
+          void loadSharedBundle(activeSharedListId);
+          void loadMemberships();
         }
-        handleFirestoreError(error, OperationType.LIST, membersPath);
-      }
-    );
-
-    const unsubTasks = onSnapshot(
-      query(
-        collection(db, 'lists', activeSharedListId, 'tasks'),
-        where('listId', '==', activeSharedListId),
-        limit(200)
-      ),
-      (snap) => {
-        const items: SharedTask[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            listId: String(data.listId ?? activeSharedListId),
-            title: String(data.title ?? ''),
-            notes: String(data.notes ?? ''),
-            completed: Boolean(data.completed),
-            priority: data.priority === 'high' || data.priority === 'low' ? data.priority : 'medium',
-            dueDate: String(data.dueDate ?? ''),
-            authorId: String(data.authorId ?? ''),
-            authorName: String(data.authorName ?? 'Collaborator'),
-            updatedById: String(data.updatedById ?? ''),
-            updatedByName: String(data.updatedByName ?? 'Collaborator'),
-            createdAt: data.createdAt ?? null,
-            updatedAt: data.updatedAt ?? null,
-          };
-        });
-        setSharedTasks(items);
-        setSharedLoading(false);
-      },
-      (error) => {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
-          setSharedAccessRevoked(true);
-          setSharedLoading(false);
-          return;
-        }
-        handleFirestoreError(error, OperationType.LIST, tasksPath);
-      }
-    );
+      )
+      .subscribe();
 
     return () => {
-      unsubList();
-      unsubMembers();
-      unsubTasks();
+      void supabase?.removeChannel(channel);
     };
-  }, [authReady, uid, activeSharedListId]);
+  }, [authReady, userId, activeSharedListId, loadSharedBundle, loadMemberships]);
 
-  // Sync sidebar membership title if shared list title changed
-  useEffect(() => {
-    if (!uid || !activeList) return;
-    const membership = memberships.find((m) => m.listId === activeList.id);
-    if (membership && membership.listTitle !== activeList.title) {
-      void syncMembershipTitle(uid, activeList.id, activeList.title).catch(() => {
-        // Ignore non-fatal sidebar title sync
-      });
-    }
-  }, [uid, activeList, memberships]);
-
-  // Auto-join from invite URL hash after sign-in
+  // Auto-join from invite URL after Google OAuth sign-in
   useEffect(() => {
     if (!authReady || !user || !pendingInvite) return;
     let active = true;
     void (async () => {
       try {
-        const joinedId = await joinSharedList(user, pendingInvite.listId, pendingInvite.code);
+        const joinedId = await joinSharedList(pendingInvite.listId, pendingInvite.code);
         if (active) {
+          await loadMemberships();
           setWorkspace({ kind: 'shared', listId: joinedId });
           onConsumeInvite();
         }
@@ -306,7 +257,7 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
     return () => {
       active = false;
     };
-  }, [authReady, user, pendingInvite, onConsumeInvite]);
+  }, [authReady, user, pendingInvite, onConsumeInvite, loadMemberships]);
 
   const currentTasks: UnifiedTask[] = useMemo(() => {
     const raw: UnifiedTask[] =
@@ -316,8 +267,8 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
 
     return [...raw].sort((a, b) => {
       if (a.completed !== b.completed) return a.completed ? 1 : -1;
-      const aTime = a.createdAt?.toMillis() ?? Date.now();
-      const bTime = b.createdAt?.toMillis() ?? Date.now();
+      const aTime = Date.parse(a.createdAt) || 0;
+      const bTime = Date.parse(b.createdAt) || 0;
       return bTime - aTime;
     });
   }, [workspace.kind, personalTasks, sharedTasks]);
@@ -344,12 +295,6 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
   }, [currentTasks]);
 
   const handleSurfaceError = (err: unknown) => {
-    if (isQuotaExceededError(err)) {
-      setActionError(
-        'Daily Firestore free-tier quota exceeded. Quota resets at midnight Pacific.'
-      );
-      return;
-    }
     setActionError(err instanceof Error ? err.message : 'Operation failed.');
   };
 
@@ -358,9 +303,11 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
     setActionError(null);
     try {
       if (workspace.kind === 'personal') {
-        await addPersonalTask(user.uid, input);
+        const created = await addPersonalTask(user.id, input);
+        setPersonalTasks((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
       } else {
-        await addSharedTask(user, workspace.listId, input);
+        const created = await addSharedTask(user, workspace.listId, input);
+        setSharedTasks((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
       }
     } catch (err) {
       handleSurfaceError(err);
@@ -371,11 +318,14 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
   const handleToggleTask = async (task: UnifiedTask) => {
     if (!user) return;
     setActionError(null);
+    const nextCompleted = !task.completed;
     try {
       if (task.scope === 'personal') {
-        await togglePersonalTask(user.uid, task.id, !task.completed);
+        const updated = await togglePersonalTask(user.id, task.id, nextCompleted);
+        setPersonalTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       } else {
-        await toggleSharedTask(user, task.listId, task.id, !task.completed);
+        const updated = await toggleSharedTask(user, task.listId, task.id, nextCompleted);
+        setSharedTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       }
     } catch (err) {
       handleSurfaceError(err);
@@ -387,9 +337,11 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
     setActionError(null);
     try {
       if (task.scope === 'personal') {
-        await updatePersonalTask(user.uid, task.id, input);
+        const updated = await updatePersonalTask(user.id, task.id, input);
+        setPersonalTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       } else {
-        await updateSharedTask(user, task.listId, task.id, input);
+        const updated = await updateSharedTask(user, task.listId, task.id, input);
+        setSharedTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       }
     } catch (err) {
       handleSurfaceError(err);
@@ -402,9 +354,11 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
     setActionError(null);
     try {
       if (task.scope === 'personal') {
-        await deletePersonalTask(user.uid, task.id);
+        await deletePersonalTask(user.id, task.id);
+        setPersonalTasks((prev) => prev.filter((t) => t.id !== task.id));
       } else {
         await deleteSharedTask(task.listId, task.id);
+        setSharedTasks((prev) => prev.filter((t) => t.id !== task.id));
       }
     } catch (err) {
       handleSurfaceError(err);
@@ -420,9 +374,11 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
     setActionError(null);
     try {
       if (workspace.kind === 'personal') {
-        await clearCompletedPersonalTasks(user.uid, completedIds);
+        await clearCompletedPersonalTasks(user.id, completedIds);
+        setPersonalTasks((prev) => prev.filter((t) => !completedIds.includes(t.id)));
       } else {
         await clearCompletedSharedTasks(workspace.listId, completedIds);
+        setSharedTasks((prev) => prev.filter((t) => !completedIds.includes(t.id)));
       }
     } catch (err) {
       handleSurfaceError(err);
@@ -433,14 +389,16 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
 
   const handleCreateList = async (input: { title: string; description: string }) => {
     if (!user) return;
-    const { listId } = await createSharedList(user, input);
-    setWorkspace({ kind: 'shared', listId });
+    const created = await createSharedList(input);
+    await loadMemberships();
+    setWorkspace({ kind: 'shared', listId: created.id });
     setSidebarOpen(false);
   };
 
   const handleJoinList = async (listId: string, inviteCode: string) => {
     if (!user) return;
-    const joinedId = await joinSharedList(user, listId, inviteCode);
+    const joinedId = await joinSharedList(listId, inviteCode);
+    await loadMemberships();
     setWorkspace({ kind: 'shared', listId: joinedId });
     setSidebarOpen(false);
   };
@@ -452,7 +410,6 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
-      {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/30 lg:hidden"
@@ -461,7 +418,6 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
         />
       )}
 
-      {/* Sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 w-[264px] bg-white border-r border-slate-200 flex flex-col transition-transform duration-150 lg:static lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
@@ -536,7 +492,7 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
                     workspace.kind === 'shared' && workspace.listId === m.listId;
                   return (
                     <button
-                      key={m.id}
+                      key={m.listId}
                       type="button"
                       onClick={() => {
                         setWorkspace({ kind: 'shared', listId: m.listId });
@@ -579,12 +535,11 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
           </div>
         </nav>
 
-        {/* User Account Footer */}
         <div className="p-4 border-t border-slate-200 space-y-3">
           <div className="flex items-center gap-3 min-w-0">
-            {user.photoURL && !avatarFailed ? (
+            {user.avatarUrl && !avatarFailed ? (
               <img
-                src={user.photoURL}
+                src={user.avatarUrl}
                 alt={user.displayName || 'Account avatar'}
                 referrerPolicy="no-referrer"
                 onError={() => setAvatarFailed(true)}
@@ -614,9 +569,7 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
         </div>
       </aside>
 
-      {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar */}
         <header className="h-16 px-4 sm:px-8 bg-white border-b border-slate-200 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -655,7 +608,6 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
           </div>
         </header>
 
-        {/* Main Viewport */}
         <main className="flex-1 px-4 sm:px-8 py-8">
           <div className="max-w-4xl mx-auto space-y-6">
             {workspace.kind === 'shared' && sharedAccessRevoked ? (
@@ -670,20 +622,17 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
                   <button
                     type="button"
                     onClick={() => {
-                      if (uid && activeSharedListId) {
-                        void removeStaleMembership(uid, activeSharedListId);
-                      }
+                      void loadMemberships();
                       setWorkspace({ kind: 'personal' });
                     }}
                     className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer"
                   >
-                    Remove &amp; Return to Personal Tasks
+                    Return to Personal Tasks
                   </button>
                 </div>
               </div>
             ) : (
               <>
-                {/* Workspace Title & Inline Summary */}
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                   <div className="min-w-0">
                     <h1 className="text-2xl font-bold tracking-tight text-slate-900 truncate">
@@ -723,7 +672,6 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
                   </div>
                 )}
 
-                {/* Quick Add Composer */}
                 <TaskComposer
                   placeholder={
                     workspace.kind === 'personal'
@@ -733,7 +681,6 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
                   onAddTask={handleAddTask}
                 />
 
-                {/* Filter & Search Bar */}
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
@@ -793,7 +740,6 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
                   </div>
                 </div>
 
-                {/* Task List Surface */}
                 <section
                   aria-label="Tasks"
                   className="bg-white border border-slate-200 rounded-xl overflow-hidden"
@@ -861,7 +807,6 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
         </main>
       </div>
 
-      {/* Modals */}
       {showCreateModal && (
         <CreateListModal
           onClose={() => setShowCreateModal(false)}
@@ -880,23 +825,29 @@ export function Workspace({ pendingInvite, onConsumeInvite }: WorkspaceProps) {
         <ManageListModal
           list={activeList}
           members={sharedMembers}
-          currentUserId={user.uid}
+          currentUserId={user.id}
           onClose={() => setShowManageModal(false)}
           onUpdateDetails={async (title, description) => {
-            await updateSharedListDetails(user.uid, activeList.id, { title, description });
+            const updated = await updateSharedListDetails(activeList.id, { title, description });
+            setActiveList(updated);
+            await loadMemberships();
           }}
           onRotateCode={async () => {
-            await rotateSharedListInviteCode(activeList.id);
+            const newCode = await rotateSharedListInviteCode(activeList.id);
+            setActiveList((prev) => (prev ? { ...prev, inviteCode: newCode } : prev));
           }}
-          onRemoveMember={async (memberUid) => {
-            await removeSharedListMember(activeList.id, memberUid);
+          onRemoveMember={async (memberUserId) => {
+            await removeSharedListMember(activeList.id, memberUserId);
+            setSharedMembers((prev) => prev.filter((m) => m.userId !== memberUserId));
           }}
           onLeaveList={async () => {
-            await leaveSharedList(user.uid, activeList.id);
+            await leaveSharedList(user.id, activeList.id);
+            await loadMemberships();
             setWorkspace({ kind: 'personal' });
           }}
           onDeleteList={async () => {
-            await deleteSharedList(user.uid, activeList.id);
+            await deleteSharedList(activeList.id);
+            await loadMemberships();
             setWorkspace({ kind: 'personal' });
           }}
         />

@@ -1,16 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
-import { auth, googleProvider } from '../firebase';
+import type { User } from '@supabase/supabase-js';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { sanitizeDisplayName, sanitizePhotoUrl } from '../lib/validation';
 import { syncPrivateProfile } from '../services/todoService';
+import type { AppUser } from '../types/todo';
 
 interface AuthContextValue {
-  user: User | null;
+  user: AppUser | null;
   authReady: boolean;
+  configured: boolean;
   signingIn: boolean;
   authError: string | null;
   signInWithGoogle: () => Promise<void>;
@@ -20,53 +18,122 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function mapSupabaseUser(sbUser: User | null): AppUser | null {
+  if (!sbUser) return null;
+  const meta = (sbUser.user_metadata ?? {}) as Record<string, unknown>;
+  const rawName =
+    (typeof meta.full_name === 'string' && meta.full_name) ||
+    (typeof meta.name === 'string' && meta.name) ||
+    '';
+  const rawAvatar =
+    (typeof meta.avatar_url === 'string' && meta.avatar_url) ||
+    (typeof meta.picture === 'string' && meta.picture) ||
+    '';
+  const email = sbUser.email || '';
+
+  return {
+    id: sbUser.id,
+    email,
+    displayName: sanitizeDisplayName(rawName, email),
+    avatarUrl: sanitizePhotoUrl(rawAvatar),
+  };
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<AppUser | null>(null);
+  const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
+    if (!supabase) {
       setAuthReady(true);
-      if (nextUser && nextUser.emailVerified) {
-        void syncPrivateProfile(nextUser).catch((err) => {
+      return;
+    }
+
+    let active = true;
+
+    void supabase.auth
+      .getSession()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setAuthError(error.message);
+        }
+        const mapped = mapSupabaseUser(data.session?.user ?? null);
+        setUser(mapped);
+        setAuthReady(true);
+        if (mapped) {
+          void syncPrivateProfile(mapped).catch((err) => {
+            console.error('Failed to sync profile:', err);
+          });
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setAuthError(err instanceof Error ? err.message : 'Unable to verify session.');
+        setAuthReady(true);
+      });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      const mapped = mapSupabaseUser(session?.user ?? null);
+      setUser(mapped);
+      setAuthReady(true);
+      if (mapped) {
+        void syncPrivateProfile(mapped).catch((err) => {
           console.error('Failed to sync profile:', err);
         });
       }
     });
-    return unsubscribe;
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   const signInWithGoogle = useCallback(async () => {
+    if (!supabase) {
+      setAuthError(
+        'Supabase environment variables are missing. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.'
+      );
+      return;
+    }
+
     setSigningIn(true);
     setAuthError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (error) {
-      const code =
-        typeof error === 'object' && error !== null && 'code' in error
-          ? String((error as { code: unknown }).code)
-          : '';
-      if (code === 'auth/popup-closed-by-user') {
-        setAuthError('Sign-in was cancelled before completing.');
-      } else if (code === 'auth/popup-blocked') {
-        setAuthError('Pop-up was blocked by your browser. Please allow pop-ups and try again.');
-      } else {
-        setAuthError(
-          error instanceof Error ? error.message : 'Unable to sign in with Google right now.'
-        );
+      const redirectTo = `${window.location.origin}${window.location.pathname}`;
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo,
+          queryParams: {
+            prompt: 'select_account',
+          },
+        },
+      });
+      if (error) {
+        setAuthError(error.message);
+        setSigningIn(false);
       }
-    } finally {
+    } catch (error) {
+      setAuthError(
+        error instanceof Error ? error.message : 'Unable to sign in with Google right now.'
+      );
       setSigningIn(false);
     }
   }, []);
 
   const signOutUser = useCallback(async () => {
+    if (!supabase) return;
     setAuthError(null);
     try {
-      await signOut(auth);
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : 'Failed to sign out.');
     }
@@ -81,6 +148,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         authReady,
+        configured: isSupabaseConfigured,
         signingIn,
         authError,
         signInWithGoogle,

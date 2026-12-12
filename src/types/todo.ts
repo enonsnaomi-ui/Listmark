@@ -1,5 +1,11 @@
-import type { Timestamp } from 'firebase/firestore';
 import type { TaskPriority } from '../lib/validation';
+
+export interface AppUser {
+  id: string;
+  email: string;
+  displayName: string;
+  avatarUrl: string;
+}
 
 export interface PersonalTask {
   id: string;
@@ -9,8 +15,8 @@ export interface PersonalTask {
   priority: TaskPriority;
   dueDate: string;
   ownerId: string;
-  createdAt: Timestamp | null;
-  updatedAt: Timestamp | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface SharedList {
@@ -19,25 +25,23 @@ export interface SharedList {
   description: string;
   ownerId: string;
   inviteCode: string;
-  createdAt: Timestamp | null;
-  updatedAt: Timestamp | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ListMember {
-  id: string;
-  uid: string;
+  listId: string;
+  userId: string;
   displayName: string;
   role: 'owner' | 'editor';
-  inviteCode: string;
-  joinedAt: Timestamp | null;
+  joinedAt: string;
 }
 
 export interface UserMembership {
-  id: string;
   listId: string;
   listTitle: string;
   role: 'owner' | 'editor';
-  joinedAt: Timestamp | null;
+  joinedAt: string;
 }
 
 export interface SharedTask {
@@ -52,8 +56,8 @@ export interface SharedTask {
   authorName: string;
   updatedById: string;
   updatedByName: string;
-  createdAt: Timestamp | null;
-  updatedAt: Timestamp | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type ActiveWorkspace =

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Lock, ShieldCheck, Users } from 'lucide-react';
+import { AlertTriangle, Check, Lock, ShieldCheck, Users } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
 interface SignInLandingProps {
@@ -13,7 +13,7 @@ const PREVIEW_TASKS = [
 ];
 
 export function SignInLanding({ pendingInvite }: SignInLandingProps) {
-  const { signInWithGoogle, signingIn, authError, clearAuthError } = useAuth();
+  const { signInWithGoogle, signingIn, configured, authError, clearAuthError } = useAuth();
   const [previewScope, setPreviewScope] = useState<'personal' | 'shared'>('personal');
   const [previewCompleted, setPreviewCompleted] = useState<Record<string, boolean>>({
     '1': false,
@@ -48,15 +48,33 @@ export function SignInLanding({ pendingInvite }: SignInLandingProps) {
           <button
             type="button"
             onClick={() => void signInWithGoogle()}
-            disabled={signingIn}
-            className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            disabled={signingIn || !configured}
+            className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {signingIn ? 'Signing in...' : 'Sign in with Google'}
+            {signingIn ? 'Redirecting...' : 'Sign in with Google'}
           </button>
         </div>
       </header>
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-6 py-12 lg:py-20">
+        {!configured && (
+          <div className="mb-8 p-4 bg-white border border-amber-300 rounded-xl flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+            <div className="text-sm text-slate-700 space-y-1">
+              <p className="font-semibold text-slate-900">
+                Supabase environment variables required
+              </p>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Add <span className="font-mono text-slate-900">VITE_SUPABASE_URL</span> and{' '}
+                <span className="font-mono text-slate-900">VITE_SUPABASE_ANON_KEY</span> in your
+                Vercel Project Settings (and local <span className="font-mono text-slate-900">.env</span>),
+                then run <span className="font-mono text-slate-900">supabase/schema.sql</span> in your
+                Supabase SQL Editor.
+              </p>
+            </div>
+          </div>
+        )}
+
         {pendingInvite && (
           <div className="mb-8 p-4 bg-white border border-blue-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
@@ -70,8 +88,8 @@ export function SignInLanding({ pendingInvite }: SignInLandingProps) {
             <button
               type="button"
               onClick={() => void signInWithGoogle()}
-              disabled={signingIn}
-              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              disabled={signingIn || !configured}
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Sign in &amp; Join
             </button>
@@ -81,7 +99,7 @@ export function SignInLanding({ pendingInvite }: SignInLandingProps) {
         <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch gap-12">
           <div className="lg:col-span-5 flex flex-col justify-center">
             <p className="text-xs font-medium text-blue-700 mb-3">
-              Firebase Authentication &amp; Real-Time Firestore
+              Supabase Postgres, Row-Level Security &amp; Google Auth
             </p>
             <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-slate-900 leading-[1.12] [text-wrap:balance] mb-5">
               Personal tasks, strictly isolated. Shared lists, synced live.
@@ -108,8 +126,8 @@ export function SignInLanding({ pendingInvite }: SignInLandingProps) {
               <button
                 type="button"
                 onClick={() => void signInWithGoogle()}
-                disabled={signingIn}
-                className="inline-flex items-center gap-3 px-6 py-3 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                disabled={signingIn || !configured}
+                className="inline-flex items-center gap-3 px-6 py-3 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -140,7 +158,7 @@ export function SignInLanding({ pendingInvite }: SignInLandingProps) {
                   Per-User Task Vault
                 </div>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  Personal tasks are scoped to your verified Google UID via Firestore rules.
+                  Personal tasks are isolated to your Supabase Auth user ID via Postgres RLS.
                 </p>
               </div>
               <div id="collaboration">
@@ -238,8 +256,8 @@ export function SignInLanding({ pendingInvite }: SignInLandingProps) {
               <div id="security" className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
                 <span>
                   {previewScope === 'personal'
-                    ? 'Private path: /users/{uid}/tasks'
-                    : 'Shared path: /lists/{listId}/tasks'}
+                    ? 'Private table: personal_tasks (RLS: owner_id = auth.uid())'
+                    : 'Shared table: shared_tasks (RLS: is_list_member(list_id))'}
                 </span>
                 <span className="font-mono tabular-nums">
                   {Object.values(previewCompleted).filter(Boolean).length} / {PREVIEW_TASKS.length} completed

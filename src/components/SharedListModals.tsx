@@ -112,10 +112,10 @@ export function JoinListModal({ onClose, onJoin }: JoinListModalProps) {
   const [error, setError] = useState<string | null>(null);
 
   const handlePasteLinkOrId = (val: string) => {
-    const hashMatch = val.match(/join=([a-zA-Z0-9_-]+)&code=([a-zA-Z0-9]+)/);
-    if (hashMatch) {
-      setListId(hashMatch[1]);
-      setInviteCode(hashMatch[2].toUpperCase());
+    const match = val.match(/join=([a-zA-Z0-9_-]+)&(?:invite|code)=([a-zA-Z0-9]+)/);
+    if (match) {
+      setListId(match[1]);
+      setInviteCode(match[2].toUpperCase());
       return;
     }
     setListId(val);
@@ -214,7 +214,7 @@ interface ManageListModalProps {
   onClose: () => void;
   onUpdateDetails: (title: string, description: string) => Promise<void>;
   onRotateCode: () => Promise<void>;
-  onRemoveMember: (memberUid: string) => Promise<void>;
+  onRemoveMember: (memberUserId: string) => Promise<void>;
   onLeaveList: () => Promise<void>;
   onDeleteList: () => Promise<void>;
 }
@@ -238,7 +238,7 @@ export function ManageListModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const shareUrl = `${window.location.origin}${window.location.pathname}#join=${list.id}&code=${list.inviteCode}`;
+  const shareUrl = `${window.location.origin}${window.location.pathname}?join=${list.id}&invite=${list.inviteCode}`;
 
   const handleCopyInvite = async () => {
     try {
@@ -277,12 +277,12 @@ export function ManageListModal({
     }
   };
 
-  const handleRemove = async (memberUid: string) => {
+  const handleRemove = async (memberUserId: string) => {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      await onRemoveMember(memberUid);
+      await onRemoveMember(memberUserId);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to remove member.');
     } finally {
@@ -376,18 +376,18 @@ export function ManageListModal({
           </h3>
           <div className="border border-slate-200 rounded-lg divide-y divide-slate-200">
             {members.map((member) => (
-              <div key={member.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
+              <div key={member.userId} className="px-4 py-2.5 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-slate-900 truncate">
                     {member.displayName}
-                    {member.uid === currentUserId ? ' (You)' : ''}
+                    {member.userId === currentUserId ? ' (You)' : ''}
                   </p>
                   <p className="text-xs text-slate-500 capitalize">{member.role}</p>
                 </div>
-                {isOwner && member.uid !== currentUserId && (
+                {isOwner && member.userId !== currentUserId && (
                   <button
                     type="button"
-                    onClick={() => void handleRemove(member.uid)}
+                    onClick={() => void handleRemove(member.userId)}
                     disabled={busy}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
                   >

@@ -9,34 +9,66 @@ import { SignInLanding } from './components/SignInLanding';
 import { Workspace } from './components/Workspace';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 
-function parseInviteFromHash(): { listId: string; code: string } | null {
-  const hash = window.location.hash;
-  const match = hash.match(/join=([a-zA-Z0-9_-]+)&code=([a-zA-Z0-9]+)/);
-  if (!match) return null;
-  return { listId: match[1], code: match[2].toUpperCase() };
+const PENDING_INVITE_STORAGE_KEY = 'listmark_pending_invite';
+
+function parseInviteFromLocation(): { listId: string; code: string } | null {
+  const combined = `${window.location.search}${window.location.hash}`;
+  const match = combined.match(/join=([a-zA-Z0-9_-]+)&(?:invite|code)=([a-zA-Z0-9]+)/);
+  if (match) {
+    const parsed = { listId: match[1], code: match[2].toUpperCase() };
+    try {
+      window.sessionStorage.setItem(PENDING_INVITE_STORAGE_KEY, JSON.stringify(parsed));
+    } catch {
+      // Ignore storage errors
+    }
+    return parsed;
+  }
+
+  try {
+    const stored = window.sessionStorage.getItem(PENDING_INVITE_STORAGE_KEY);
+    if (stored) {
+      const parsed = JSON.parse(stored) as { listId?: unknown; code?: unknown };
+      if (typeof parsed.listId === 'string' && typeof parsed.code === 'string') {
+        return { listId: parsed.listId, code: parsed.code };
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  return null;
 }
 
 function AppShell() {
   const { user, authReady } = useAuth();
   const [pendingInvite, setPendingInvite] = useState<{ listId: string; code: string } | null>(() =>
-    parseInviteFromHash()
+    parseInviteFromLocation()
   );
 
   useEffect(() => {
-    const onHashChange = () => {
-      const parsed = parseInviteFromHash();
+    const onUrlChange = () => {
+      const parsed = parseInviteFromLocation();
       if (parsed) {
         setPendingInvite(parsed);
       }
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('hashchange', onUrlChange);
+    window.addEventListener('popstate', onUrlChange);
+    return () => {
+      window.removeEventListener('hashchange', onUrlChange);
+      window.removeEventListener('popstate', onUrlChange);
+    };
   }, []);
 
   const handleConsumeInvite = useCallback(() => {
     setPendingInvite(null);
-    if (window.location.hash.includes('join=')) {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    try {
+      window.sessionStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    if (window.location.search.includes('join=') || window.location.hash.includes('join=')) {
+      window.history.replaceState(null, '', window.location.pathname);
     }
   }, []);
 

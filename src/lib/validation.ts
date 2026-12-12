@@ -1,10 +1,9 @@
 /**
- * Validation constants & sanitizers synchronized verbatim with firebase-blueprint.json
+ * Validation constants & sanitizers synchronized with supabase/schema.sql constraints
  */
 
 export const VALIDATION_LIMITS = {
-  ID_MAX: 128,
-  ID_PATTERN: /^[a-zA-Z0-9_-]+$/,
+  UUID_PATTERN: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
   DISPLAY_NAME_MIN: 1,
   DISPLAY_NAME_MAX: 80,
   EMAIL_MIN: 3,
@@ -59,11 +58,18 @@ export function sanitizeDisplayName(raw: string | null | undefined, fallbackEmai
 }
 
 export function sanitizePhotoUrl(raw: string | null | undefined): string {
-  return (raw || '').trim().slice(0, VALIDATION_LIMITS.PHOTO_URL_MAX);
+  const trimmed = (raw || '').trim().slice(0, VALIDATION_LIMITS.PHOTO_URL_MAX);
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? trimmed : '';
+  } catch {
+    return '';
+  }
 }
 
-export function isValidFirestoreId(id: string): boolean {
-  return id.length >= 1 && id.length <= VALIDATION_LIMITS.ID_MAX && VALIDATION_LIMITS.ID_PATTERN.test(id);
+export function isValidUuid(id: string): boolean {
+  return VALIDATION_LIMITS.UUID_PATTERN.test(id.trim());
 }
 
 export function isValidInviteCode(code: string): boolean {
@@ -72,26 +78,4 @@ export function isValidInviteCode(code: string): boolean {
     code.length <= VALIDATION_LIMITS.INVITE_CODE_MAX &&
     VALIDATION_LIMITS.INVITE_CODE_PATTERN.test(code)
   );
-}
-
-export function generateInviteCode(length = 8): string {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = new Uint8Array(length);
-  crypto.getRandomValues(bytes);
-  let code = '';
-  for (let i = 0; i < length; i++) {
-    code += alphabet[bytes[i] % alphabet.length];
-  }
-  return code;
-}
-
-export function generateSafeId(): string {
-  const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  const bytes = new Uint8Array(20);
-  crypto.getRandomValues(bytes);
-  let id = '';
-  for (let i = 0; i < 20; i++) {
-    id += alphabet[bytes[i] % alphabet.length];
-  }
-  return id;
 }
