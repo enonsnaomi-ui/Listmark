@@ -1,0 +1,142 @@
+/**
+ * Security Rules Specification & Dirty Dozen Verification Suite
+ * Reference test definitions for Firebase Emulator (@firebase/rules-unit-testing).
+ */
+
+export const DIRTY_DOZEN_SPECS = [
+  {
+    id: 1,
+    name: 'Cross-user personal task isolation',
+    path: 'users/victimUid/tasks/task1',
+    operation: 'get',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 2,
+    name: 'Owner spoofing on personal task creation',
+    path: 'users/attackerUid/tasks/task1',
+    operation: 'create',
+    payload: {
+      title: 'Spoofed task',
+      notes: '',
+      completed: false,
+      priority: 'medium',
+      dueDate: '',
+      ownerId: 'victimUid',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 3,
+    name: 'Shadow ghost field injection on create',
+    path: 'users/user1/tasks/task2',
+    operation: 'create',
+    payload: {
+      title: 'Valid title',
+      notes: '',
+      completed: false,
+      priority: 'low',
+      dueDate: '',
+      ownerId: 'user1',
+      isAdmin: true,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 4,
+    name: 'Shadow ghost field injection on update',
+    path: 'users/user1/tasks/task2',
+    operation: 'update',
+    payload: {
+      completed: true,
+      shadowFlag: 'injected',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 5,
+    name: 'Unverified email spoof attack',
+    path: 'users/user1/tasks/task3',
+    operation: 'create',
+    auth: { uid: 'user1', email_verified: false },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 6,
+    name: 'Path ID poisoning with invalid characters',
+    path: 'users/user1/tasks/bad$id!',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 7,
+    name: 'Value poisoning exceeding 160-char title maxLength',
+    path: 'users/user1/tasks/task2',
+    operation: 'update',
+    payload: {
+      title: 'x'.repeat(161),
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 8,
+    name: 'Client timestamp forgery on create',
+    path: 'users/user1/tasks/task4',
+    operation: 'create',
+    payload: {
+      title: 'Backdated',
+      notes: '',
+      completed: false,
+      priority: 'medium',
+      dueDate: '',
+      ownerId: 'user1',
+      createdAt: '2020-01-01T00:00:00Z',
+      updatedAt: '2020-01-01T00:00:00Z',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 9,
+    name: 'Immutable ownerId modification on update',
+    path: 'users/user1/tasks/task2',
+    operation: 'update',
+    payload: {
+      ownerId: 'victimUid',
+      completed: true,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 10,
+    name: 'Direct collection list scraping on /lists',
+    path: 'lists',
+    operation: 'list',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 11,
+    name: 'Joining shared list with wrong inviteCode',
+    path: 'lists/list1/members/attackerUid',
+    operation: 'create',
+    payload: {
+      uid: 'attackerUid',
+      displayName: 'Attacker',
+      role: 'editor',
+      inviteCode: 'WRONG9',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 12,
+    name: 'Privilege escalation to owner role when joining list',
+    path: 'lists/list1/members/attackerUid',
+    operation: 'create',
+    payload: {
+      uid: 'attackerUid',
+      displayName: 'Attacker',
+      role: 'owner',
+      inviteCode: 'VALID9',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+] as const;

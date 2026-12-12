@@ -1,0 +1,338 @@
+{
+  "entities": {
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Private user account profile isolated to the owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Avatar URL or empty string.",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "createdAt", "updatedAt"]
+    },
+    "PersonalTask": {
+      "title": "PersonalTask",
+      "description": "Private to-do task strictly isolated to its owner.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Task title.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional task notes.",
+          "maxLength": 500
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Completion state."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["low", "medium", "high"],
+          "description": "Task priority level."
+        },
+        "dueDate": {
+          "type": "string",
+          "description": "Optional YYYY-MM-DD due date or empty string.",
+          "maxLength": 10,
+          "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["title", "notes", "completed", "priority", "dueDate", "ownerId", "createdAt", "updatedAt"]
+    },
+    "SharedList": {
+      "title": "SharedList",
+      "description": "Collaborative to-do list shared among invited members.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Shared list title.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "description": "Short list description.",
+          "maxLength": 300
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Creator Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "inviteCode": {
+          "type": "string",
+          "description": "Alphanumeric code required to join the list.",
+          "minLength": 6,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["title", "description", "ownerId", "inviteCode", "createdAt", "updatedAt"]
+    },
+    "ListMember": {
+      "title": "ListMember",
+      "description": "Authoritative membership record for a collaborative list.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Member Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Non-PII display name shown to collaborators.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "editor"],
+          "description": "Member role within the list."
+        },
+        "inviteCode": {
+          "type": "string",
+          "description": "Invite code presented when joining.",
+          "minLength": 6,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9]+$"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of joining."
+        }
+      },
+      "required": ["uid", "displayName", "role", "inviteCode", "joinedAt"]
+    },
+    "UserMembership": {
+      "title": "UserMembership",
+      "description": "Per-user index of collaborative lists the user belongs to.",
+      "type": "object",
+      "properties": {
+        "listId": {
+          "type": "string",
+          "description": "Referenced shared list ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "listTitle": {
+          "type": "string",
+          "description": "Cached shared list title.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "editor"],
+          "description": "User role in the shared list."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of membership creation."
+        }
+      },
+      "required": ["listId", "listTitle", "role", "joinedAt"]
+    },
+    "SharedTask": {
+      "title": "SharedTask",
+      "description": "Task belonging to a collaborative shared list.",
+      "type": "object",
+      "properties": {
+        "listId": {
+          "type": "string",
+          "description": "Parent shared list ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Task title.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional task notes.",
+          "maxLength": 500
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Completion state."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["low", "medium", "high"],
+          "description": "Task priority level."
+        },
+        "dueDate": {
+          "type": "string",
+          "description": "Optional YYYY-MM-DD due date or empty string.",
+          "maxLength": 10,
+          "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$"
+        },
+        "authorId": {
+          "type": "string",
+          "description": "Creator Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Creator display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "updatedById": {
+          "type": "string",
+          "description": "Last editor Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "updatedByName": {
+          "type": "string",
+          "description": "Last editor display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "listId",
+        "title",
+        "notes",
+        "completed",
+        "priority",
+        "dueDate",
+        "authorId",
+        "authorName",
+        "updatedById",
+        "updatedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/{profileId}": {
+      "schema": {
+        "$ref": "#/entities/UserPrivateProfile"
+      },
+      "description": "Private PII profile document for a single user."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": {
+        "$ref": "#/entities/PersonalTask"
+      },
+      "description": "Personal to-do tasks strictly isolated to the owning user."
+    },
+    "/users/{userId}/memberships/{listId}": {
+      "schema": {
+        "$ref": "#/entities/UserMembership"
+      },
+      "description": "User-owned index of collaborative lists the user has joined."
+    },
+    "/lists/{listId}": {
+      "schema": {
+        "$ref": "#/entities/SharedList"
+      },
+      "description": "Collaborative list metadata and invite code."
+    },
+    "/lists/{listId}/members/{memberId}": {
+      "schema": {
+        "$ref": "#/entities/ListMember"
+      },
+      "description": "Authoritative membership subcollection for a collaborative list."
+    },
+    "/lists/{listId}/tasks/{taskId}": {
+      "schema": {
+        "$ref": "#/entities/SharedTask"
+      },
+      "description": "Tasks inside a collaborative list, gated by parent membership."
+    }
+  }
+}

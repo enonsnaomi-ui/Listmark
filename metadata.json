@@ -1,0 +1,6 @@
+{
+  "name": "Listmark",
+  "description": "Collaborative to-do list and private personal task workspace backed by Firebase Authentication and Firestore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
